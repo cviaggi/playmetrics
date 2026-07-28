@@ -21,6 +21,7 @@ EXTRACTORS = {
     "volunteers":        ("volunteers", exporters.extract_volunteers),
     "coach-requests":    ("coach_requests", exporters.extract_coach_requests),
     "player-questions":  ("player_questions", exporters.extract_player_questions),
+    "players":           ("players", exporters.extract_players),
 }
 
 
@@ -101,12 +102,14 @@ def main(output_dir: Path, env_file: Path, session_file: Path, headless: bool, d
         browser.close()
 
     html_path = report.generate_html_summary(run_dir, results, ts, console)
+    missing_pq_path = report.generate_missing_player_questions_report(run_dir, results, console)
 
-    _print_summary_table(console, run_dir, results, errors, html_path)
+    _print_summary_table(console, run_dir, results, errors, html_path, missing_pq_path)
 
 
 def _print_summary_table(console: Console, run_dir: Path, results: dict,
-                          errors: dict[str, str], html_path: Path) -> None:
+                          errors: dict[str, str], html_path: Path,
+                          missing_pq_path: Path | None = None) -> None:
     console.rule("Summary")
 
     table = Table(show_header=True, header_style="bold")
@@ -131,6 +134,8 @@ def _print_summary_table(console: Console, run_dir: Path, results: dict,
     console.print(table)
     console.print(f"\n[bold]Run directory:[/bold] {run_dir}")
     console.print(f"[bold]HTML summary:[/bold] {html_path}")
+    if missing_pq_path:
+        console.print(f"[bold]Missing player-questions report:[/bold] {missing_pq_path}")
 
     if errors:
         console.print("\n[bold red]Errors:[/bold red]")

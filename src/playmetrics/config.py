@@ -16,7 +16,7 @@ DEFAULT_OUTPUT_DIR = Path.home() / "Downloads"
 
 BASE_URL = "https://playmetrics.com"
 
-DATASETS = ("volunteer-signups", "volunteers", "coach-requests", "player-questions")
+DATASETS = ("volunteer-signups", "volunteers", "coach-requests", "player-questions", "players")
 
 
 class Settings:

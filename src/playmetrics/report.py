@@ -48,6 +48,7 @@ LABEL_MAP = {
     "volunteers":        "Volunteers",
     "coach_requests":    "Coach Requests",
     "player_questions":  "Player Questions",
+    "players":           "Players",
 }
 
 
@@ -190,6 +191,25 @@ def generate_html_summary(run_dir: Path, results: dict, ts: str, console=None) -
                 email = str(row.get("account_email", "")).lower()
                 if email:
                     ref_license_lookup[email] = lic
+
+    # Coach → division fallback: coaches are often also a player's parent, so
+    # when a coach has no division of their own, match their name against the
+    # players export's parent columns and borrow that player's age group.
+    parent_division_lookup: dict[str, set[str]] = defaultdict(set)
+    if (players_df := dfs.get("players")) is not None:
+        for _, prow in players_df.iterrows():
+            div = _division(prow, "age_group")
+            if not div:
+                continue
+            for fn_col, ln_col in (("parent1_first_name", "parent1_last_name"),
+                                    ("parent2_first_name", "parent2_last_name")):
+                fn = str(prow.get(fn_col, "")).strip()
+                ln = str(prow.get(ln_col, "")).strip()
+                if fn and ln and fn.lower() != "nan" and ln.lower() != "nan":
+                    parent_division_lookup[f"{fn} {ln}".lower()].add(div)
+
+    def _division_from_players_export(name: str) -> list[str]:
+        return sorted(parent_division_lookup.get(name.strip().lower(), ()), key=_sort_div_key)
 
     if (df := dfs.get("volunteer_signups")) is not None:
         for _, row in df.iterrows():
@@ -344,6 +364,11 @@ def generate_html_summary(run_dir: Path, results: dict, ts: str, console=None) -
                         entry["last_date"] = vdate
             deduped = sorted(by_email.values(), key=lambda x: x["name"])
 
+            if sec_type == "Head Coach":
+                for v in deduped:
+                    if not v["divisions"] and "@" not in v["name"]:
+                        v["divisions"] = _division_from_players_export(v["name"])
+
             show_roles = any(v["roles"] for v in deduped)
             show_div = sec_type in DIVISION_SECTIONS and any(v["divisions"] for v in deduped)
             show_lic = sec_type in LICENSE_SECTIONS and any(v["license"] for v in deduped)
@@ -485,4 +510,111 @@ def generate_html_summary(run_dir: Path, results: dict, ts: str, console=None) -
     out.write_text(html, encoding="utf-8")
     if console:
         console.log(f"[html summary] {out}")
+    return out
+
+
+def generate_missing_player_questions_report(run_dir: Path, results: dict, console=None) -> Path | None:
+    """
+    Players present in the players export whose player_id has no matching
+    row in the player_questions export (i.e. no registration-question
+    response on file for that player).
+    """
+    players_path = results.get("players")
+    pq_path = results.get("player_questions")
+    if not players_path or not players_path.exists() or not pq_path or not pq_path.exists():
+        if console:
+            console.log("[yellow]Skipping missing-player-questions report "
+                         "(players and/or player_questions export unavailable).[/yellow]")
+        return None
+
+    players_df = pd.read_excel(players_path)
+    pq_df = pd.read_excel(pq_path)
+
+    answered_ids = set(pq_df["player_id"].dropna().astype("int64"))
+    missing = players_df[~players_df["id"].astype("int64").isin(answered_ids)].copy()
+    missing = missing.sort_values(["player_last_name", "player_first_name"])
+
+    def _cell(v) -> str:
+        return str(v).strip() if pd.notna(v) and str(v).strip() else "—"
+
+    rows_html = ""
+    for _, row in missing.iterrows():
+        name = f"{row.get('player_first_name', '')} {row.get('player_last_name', '')}".strip()
+        emails = [str(e).strip() for e in (row.get("parent1_email"), row.get("parent2_email"))
+                  if pd.notna(e) and str(e).strip()]
+        email_html = "<br>".join(emails) if emails else "—"
+        rows_html += (
+            f"<tr><td>{name}</td><td>{_cell(row.get('age_group'))}</td>"
+            f"<td>{_cell(row.get('team'))}</td><td>{email_html}</td></tr>\n"
+        )
+
+    ts_human = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Players Missing Registration Questions</title>
+  <style>
+    body {{ font-family: system-ui, sans-serif; max-width: 960px; margin: 2rem auto; color: #111; }}
+    h1 {{ color: #1a56db; margin-bottom: 0.25rem; }}
+    p {{ margin: 0.3rem 0; color: #555; }}
+    table {{ width: 100%; border-collapse: collapse; margin-top: 1.5rem; font-size: 0.9em; }}
+    th {{ background: #1e3a8a; color: #fff; padding: 9px 14px; text-align: left; }}
+    td {{ padding: 8px 14px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }}
+    tr:last-child td {{ border-bottom: none; }}
+    tr:hover td {{ background: #f0f4ff; }}
+    th.sortable {{ cursor: pointer; user-select: none; }}
+    th.sortable:hover {{ background: #1a56db; }}
+    th.sortable::after {{ content: " ⇅"; opacity: 0.5; font-size: 0.8em; }}
+    th.sort-asc::after {{ content: " ▲"; opacity: 1; }}
+    th.sort-desc::after {{ content: " ▼"; opacity: 1; }}
+  </style>
+</head>
+<body>
+  <h1>Players Missing Registration Questions</h1>
+  <p>Run: <strong>{ts_human}</strong></p>
+  <p>Directory: <code>{run_dir}</code></p>
+  <p><strong>{len(missing)}</strong> of <strong>{len(players_df)}</strong> players in the Players
+     export have no matching response in the Player Questions export.</p>
+
+  <table>
+    <thead>
+      <tr><th class="sortable">Player</th><th class="sortable">Age Group</th>
+          <th class="sortable">Team</th><th>Email</th></tr>
+    </thead>
+    <tbody>
+      {rows_html}
+    </tbody>
+  </table>
+<script>
+  document.querySelectorAll('table').forEach(table => {{
+    const headers = table.querySelectorAll('th.sortable');
+    headers.forEach(th => {{
+      th.addEventListener('click', () => {{
+        const asc = !th.classList.contains('sort-asc');
+        table.querySelectorAll('th').forEach(h => h.classList.remove('sort-asc','sort-desc'));
+        th.classList.add(asc ? 'sort-asc' : 'sort-desc');
+
+        const allTh = Array.from(table.querySelectorAll('thead th'));
+        const col = allTh.indexOf(th);
+        const tbody = table.querySelector('tbody');
+        const rows = Array.from(tbody.querySelectorAll('tr'));
+
+        rows.sort((a, b) => {{
+          const av = a.cells[col]?.textContent.trim() ?? '';
+          const bv = b.cells[col]?.textContent.trim() ?? '';
+          return asc ? av.localeCompare(bv) : bv.localeCompare(av);
+        }});
+        rows.forEach(r => tbody.appendChild(r));
+      }});
+    }});
+  }});
+</script>
+</body>
+</html>
+"""
+    out = run_dir / "Missing-Player-Questions.html"
+    out.write_text(html, encoding="utf-8")
+    if console:
+        console.log(f"[html report] {out}  ({len(missing)} players missing)")
     return out

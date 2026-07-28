@@ -159,33 +159,10 @@ def extract_player_questions(page: Page, run_dir: Path, console) -> Path | None:
     wait_net(page, 2)
     shot(page, "pq_02_form_open")
 
-    # The Export Responses form uses Buefy checkboxes (label.b-checkbox). Use
-    # JavaScript for all interactions to avoid hitting the modal backdrop
-    # (which would close the Buefy modal).
-    console.log("Selecting Male and Female genders via JS…")
-    result = page.evaluate("""() => {
-        const labels = Array.from(document.querySelectorAll('label.b-checkbox'));
-        const log = [];
-        for (const label of labels) {
-            const text = label.innerText.trim();
-            if (text === 'Male' || text === 'Female') {
-                const input = label.querySelector('input[type="checkbox"]');
-                if (input && !input.checked) {
-                    input.click();
-                    log.push('checked: ' + text);
-                } else if (input && input.checked) {
-                    log.push('already checked: ' + text);
-                } else {
-                    label.click();
-                    log.push('clicked label: ' + text);
-                }
-            }
-        }
-        return log;
-    }""")
-    console.log(f"  gender JS: {result}")
-    time.sleep(0.5)
-    shot(page, "pq_03_genders_selected")
+    # Leave the gender checkboxes untouched — leaving both unchecked exports
+    # every player (both genders). Checking "Male" and "Female" explicitly
+    # was found to be buggy: it silently limited the export to Female-only
+    # rows (242 of 632 total), rather than being equivalent to "all".
 
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
     dest = run_dir / f"playmetrics_player-questions_{ts}.csv"
@@ -242,6 +219,34 @@ def _extract_coach_request_row(cr: dict) -> dict:
                 row[k] = v
 
     return row
+
+
+def extract_players(page: Page, run_dir: Path, console) -> Path | None:
+    console.rule("Players")
+
+    page.goto(f"{BASE_URL}/club-admin/players/all-players",
+              wait_until="domcontentloaded", timeout=20000)
+    wait_net(page, 5)
+    shot(page, "pl_01_all_players")
+    console.log(f"URL: {page.url}")
+
+    console.log("Clicking 'More Actions'…")
+    click_text(page, "More Actions", "pl_02_more_actions", console)
+
+    console.log("Clicking 'Export Players'…")
+    click_text(page, "Export Players", "pl_03_export_form", console)
+
+    wait_net(page, 2)
+    console.log("Submitting export (all players, no filters)…")
+    page.click('button:has-text("Export Players")')
+    wait_net(page, 2)
+    shot(page, "pl_04_export_submitted")
+
+    return retrieve_export(
+        page, run_dir,
+        f"{BASE_URL}/club-admin/players/export-results",
+        "players", console,
+    )
 
 
 def extract_coach_requests(page: Page, run_dir: Path, console) -> Path | None:
