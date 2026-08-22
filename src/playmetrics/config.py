@@ -13,6 +13,7 @@ PROJECT_DIR = PACKAGE_DIR.parent.parent  # .../playmetrics (repo root)
 DEFAULT_ENV_FILE = PROJECT_DIR / ".env"
 DEFAULT_SESSION_FILE = PROJECT_DIR / ".session.json"
 DEFAULT_OUTPUT_DIR = Path.home() / "Downloads"
+DEFAULT_EXCLUDED_COACHES_FILE = PROJECT_DIR / "excluded_coaches.txt"
 
 BASE_URL = "https://playmetrics.com"
 

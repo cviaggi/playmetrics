@@ -13,7 +13,14 @@ from rich.table import Table
 
 from . import exporters, report
 from .browser import login
-from .config import DATASETS, DEFAULT_ENV_FILE, DEFAULT_OUTPUT_DIR, DEFAULT_SESSION_FILE, Settings
+from .config import (
+    DATASETS,
+    DEFAULT_ENV_FILE,
+    DEFAULT_EXCLUDED_COACHES_FILE,
+    DEFAULT_OUTPUT_DIR,
+    DEFAULT_SESSION_FILE,
+    Settings,
+)
 from .util import shot
 
 EXTRACTORS = {
@@ -56,7 +63,15 @@ EXTRACTORS = {
     type=click.Choice(DATASETS),
     help="Limit the run to specific datasets (repeatable). Default: all four.",
 )
-def main(output_dir: Path, env_file: Path, session_file: Path, headless: bool, datasets: tuple[str, ...]) -> None:
+@click.option(
+    "--excluded-coaches-file", "excluded_coaches_file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    default=DEFAULT_EXCLUDED_COACHES_FILE,
+    show_default=True,
+    help="Plain-text file, one coach name per line, struck through in the report as no longer available.",
+)
+def main(output_dir: Path, env_file: Path, session_file: Path, headless: bool,
+         datasets: tuple[str, ...], excluded_coaches_file: Path) -> None:
     """Extract AYSO Region 45 volunteer/coaching data from Playmetrics."""
     console = Console()
 
@@ -79,7 +94,7 @@ def main(output_dir: Path, env_file: Path, session_file: Path, headless: bool, d
 
     with sync_playwright() as pw:
         storage = str(settings.session_file) if settings.session_file.exists() else None
-        browser = pw.chromium.launch(headless=settings.headless)
+        browser = pw.firefox.launch(headless=settings.headless)
         ctx = browser.new_context(
             viewport={"width": 1400, "height": 900},
             accept_downloads=True,
@@ -101,7 +116,8 @@ def main(output_dir: Path, env_file: Path, session_file: Path, headless: bool, d
 
         browser.close()
 
-    html_path = report.generate_html_summary(run_dir, results, ts, console)
+    excluded_coaches = report.load_excluded_coaches(excluded_coaches_file)
+    html_path = report.generate_html_summary(run_dir, results, ts, console, excluded_coaches=excluded_coaches)
     missing_pq_path = report.generate_missing_player_questions_report(run_dir, results, console)
 
     _print_summary_table(console, run_dir, results, errors, html_path, missing_pq_path)

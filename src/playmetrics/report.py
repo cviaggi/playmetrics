@@ -8,6 +8,10 @@ from pathlib import Path
 
 import pandas as pd
 
+from .config import DEFAULT_EXCLUDED_COACHES_FILE
+
+COACH_SECTIONS = {"Head Coach", "Assistant Coach", "Coach (Intending)"}
+
 SECTION_ORDER = [
     "Head Coach", "Assistant Coach", "Referee", "Youth Referee",
     "Fields Support", "Behind the Scenes",
@@ -52,8 +56,25 @@ LABEL_MAP = {
 }
 
 
-def generate_html_summary(run_dir: Path, results: dict, ts: str, console=None) -> Path:
+def load_excluded_coaches(path: Path = DEFAULT_EXCLUDED_COACHES_FILE) -> set[str]:
+    """Read a plain-text, one-name-per-line list of coaches to strike through
+    in the report. Blank lines and lines starting with # are ignored."""
+    if not path.exists():
+        return set()
+    names = set()
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        names.add(line.lower())
+    return names
+
+
+def generate_html_summary(run_dir: Path, results: dict, ts: str, console=None,
+                           excluded_coaches: set[str] | None = None) -> Path:
     ts_human = datetime.strptime(ts, "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M:%S")
+    if excluded_coaches is None:
+        excluded_coaches = load_excluded_coaches()
 
     dfs: dict[str, pd.DataFrame | None] = {}
     for name, path in results.items():
@@ -384,7 +405,12 @@ def generate_html_summary(run_dir: Path, results: dict, ts: str, console=None) -
 
             row_parts = []
             for v in deduped:
-                td = f"<tr><td>{v['name']}</td><td>{v['email']}</td><td>{v['phone']}</td>"
+                is_excluded = sec_type in COACH_SECTIONS and v["name"].strip().lower() in excluded_coaches
+                row_class = ' class="excluded-coach"' if is_excluded else ""
+                name_cell = v['name']
+                if is_excluded:
+                    name_cell += ' <span class="excluded-tag">(No longer available)</span>'
+                td = f"<tr{row_class}><td>{name_cell}</td><td>{v['email']}</td><td>{v['phone']}</td>"
                 td += f"<td>{', '.join(sorted(v['divisions'])) or '—'}</td>" if show_div else ""
                 td += f"<td>{v['license'] or '—'}</td>" if show_lic else ""
                 td += f"<td>{v['last_date'] or '—'}</td>"
@@ -442,6 +468,8 @@ def generate_html_summary(run_dir: Path, results: dict, ts: str, console=None) -
     .vol-table th.sortable::after {{ content: " ⇅"; opacity: 0.5; font-size: 0.8em; }}
     .vol-table th.sort-asc::after {{ content: " ▲"; opacity: 1; }}
     .vol-table th.sort-desc::after {{ content: " ▼"; opacity: 1; }}
+    tr.excluded-coach td {{ text-decoration: line-through; color: #9ca3af; }}
+    .excluded-tag {{ text-decoration: none; font-size: 0.8em; color: #dc2626; font-weight: 600; }}
   </style>
 </head>
 <body>
